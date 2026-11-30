@@ -1,4 +1,6 @@
-# Runs only after this folder is its own repository: GitHub ignores workflows in subfolders.
+# Publishes to npm when a GitHub release is published.
+# No npm token: npm trusts this workflow (npm package Settings -> Trusted Publisher). The
+# `id-token: write` permission lets GitHub prove which repository and workflow is publishing.
 name: Publish
 on:
   release:
@@ -13,11 +15,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # Node 24 ships npm 11, which trusted publishing needs.
+          node-version: 24
           registry-url: https://registry.npmjs.org
       - run: npm install --ignore-scripts
       - run: npm run lint
       - run: npm test
       - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
