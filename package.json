@@ -1,0 +1,56 @@
+{
+  "name": "n8n-nodes-linkziy",
+  "version": "0.1.0",
+  "description": "n8n nodes for Linkziy: LinkedIn outreach events and actions",
+  "keywords": [
+    "n8n-community-node-package",
+    "linkziy",
+    "linkedin",
+    "outreach",
+    "sales",
+    "automation"
+  ],
+  "license": "MIT",
+  "homepage": "https://linkziy.com",
+  "author": {
+    "name": "Linkziy",
+    "email": "support@linkziy.com",
+    "url": "https://linkziy.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thaker-jashom/n8n-nodes-linkziy-.git"
+  },
+  "bugs": {
+    "url": "https://github.com/thaker-jashom/n8n-nodes-linkziy-/issues"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc && node scripts/copy-icons.js",
+    "test": "npm run build && node --test test/nodes.test.js",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": [
+      "dist/credentials/LinkziyApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/Linkziy/Linkziy.node.js",
+      "dist/nodes/LinkziyTrigger/LinkziyTrigger.node.js"
+    ]
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "^0.58.8",
+    "@types/node": "^22.10.0",
+    "n8n-workflow": "2.49.3",
+    "typescript": "5.9.3"
+  }
+}
