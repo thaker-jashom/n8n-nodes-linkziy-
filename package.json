@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-linkziy",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "n8n nodes for Linkziy: LinkedIn outreach events and actions",
   "keywords": [
     "n8n-community-node-package",
