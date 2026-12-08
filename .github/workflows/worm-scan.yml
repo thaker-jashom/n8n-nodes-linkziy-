@@ -1,0 +1,145 @@
+# Security check: blocks pull requests that carry the June 2026 GitHub worm.
+# Runs from the main branch's copy of this file (pull_request_target), reads the
+# pull request's files as plain data and never runs any code from them.
+# Changing or deleting this file in a pull request fails the check on purpose:
+# ask Soham if it needs an update.
+name: worm-scan
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  worm-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Scan the pull request for worm code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          MB=$(gh api "repos/$REPO/compare/$BASE_SHA...$HEAD_SHA" --jq .merge_base_commit.sha)
+          mkdir -p "$RUNNER_TEMP/scan" && cd "$RUNNER_TEMP/scan"
+          git init -q .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          git fetch -q --no-tags --depth=1 origin "$MB" "+refs/pull/${PR_NUMBER}/head:refs/scan/head"
+          test "$(git rev-parse refs/scan/head)" = "$HEAD_SHA" || git fetch -q --no-tags --depth=1 origin "$HEAD_SHA"
+          export MB
+          python3 -I - <<'PY'
+          import os, re, subprocess, sys
+
+          MB, HEAD = os.environ['MB'], os.environ['HEAD_SHA']
+          SELF = '.github/workflows/worm-scan.yml'
+          FONT_EXT = ('.woff2', '.woff', '.ttf', '.otf', '.eot')
+          HIDDEN = re.compile(rb'(?<=\S)[ \t]{100,}\S.*$')
+          HIDDEN_LINE = re.compile(rb'^[ \t]{100,}\S.*$')
+          MARKER = re.compile(rb"global\.i\s*=\s*['\"]|var (bx|z)\s*=\s*'-\d|eth_getTransactionByHash|api\.ethplorer\.io|let d=\(t(:any)?\)=>atob\(t\)")
+          PY_PAYLOAD = re.compile(rb'api\.ethplorer\.io|eth_getTransactionByHash')
+          BAT = re.compile(rb'^(config|temp_auto_push)\.bat\r?$')
+          NODE_INIT = re.compile(rb'node init\s*&&\s*')
+          LOADER = re.compile(rb'\(function\(|function [\w$]+\(\)\{var')
+          SKIP_HIDDEN = re.compile(r'(^|/)(node_modules|dist|build|\.next|vendor)/|\.min\.(js|css)$|(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$')
+          ENV_RULE = re.compile(rb'^\s*(\*\*/|/)?(\*?\.env|\.env\*|\.env\.\*|\.env\.local)\s*\r?$')
+          SHIM = re.compile(rb'^\s*var module = \{ ?exports: ?\{\} ?\};?\s*\r?$')
+          CONFIG = re.compile(r'(^|/)[\w.-]*config\.(mjs|js|cjs|ts|mts)$')
+
+          def git(*a):
+              return subprocess.run(['git', *a], check=True, capture_output=True).stdout
+
+          def blob(rev, path):
+              try:
+                  return git('cat-file', 'blob', f'{rev}:{path}')
+              except subprocess.CalledProcessError:
+                  return b''
+
+          def font_ok(name, data):
+              n = name.lower()
+              if n.endswith('.woff2'): return data[:4] == b'wOF2'
+              if n.endswith('.woff'): return data[:4] == b'wOFF'
+              if n.endswith(('.ttf', '.otf')): return data[:4] in (b'\x00\x01\x00\x00', b'OTTO', b'true', b'ttcf')
+              if n.endswith('.eot'): return len(data) > 36 and data[34:36] == b'LP'
+              return True
+
+          def detect(path, data):
+              base = path.rsplit('/', 1)[-1]
+              low = base.lower()
+              if low.endswith('.orc'):
+                  return ['payload file (.orc)']
+              if path == 'init':
+                  return ['payload loader file (init)']
+              if low.endswith(FONT_EXT):
+                  return [] if font_ok(base, data) else ['fake font file']
+              if b'\x00' in data[:8000]:
+                  return []
+              hits = []
+              if path.endswith('.vscode/tasks.json') and b'folderOpen' in data:
+                  hits.append('VS Code task that runs on folder open')
+              if base == '.gitignore' and any(BAT.match(l) for l in data.split(b'\n')):
+                  hits.append('worm .bat lines in .gitignore')
+              if base == 'package.json' and NODE_INIT.search(data):
+                  hits.append('"node init &&" in package.json scripts')
+              if low.endswith('.py') and PY_PAYLOAD.search(data):
+                  hits.append('blockchain loader in Python file')
+              if CONFIG.search(path) and any(SHIM.match(l) for l in data.split(b'\n')):
+                  hits.append('worm createRequire shim in config file')
+              if SKIP_HIDDEN.search(path):
+                  return hits
+              if MARKER.search(data):
+                  hits.append('known worm marker')
+              for l in data.split(b'\n'):
+                  if len(l) > 150 and (HIDDEN.search(l) or HIDDEN_LINE.match(l)) and (MARKER.search(l) or LOADER.search(l)):
+                      hits.append('code hidden after a long run of spaces')
+                      break
+              return hits
+
+          def esc(s, prop=False):
+              s = s.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              return s.replace(':', '%3A').replace(',', '%2C') if prop else s
+
+          out = git('diff', '--name-status', '-z', '--no-renames', MB, HEAD).split(b'\0')
+          items = list(zip(out[0::2], out[1::2]))
+          problems = []
+          for st, p in items:
+              path = p.decode('utf-8', 'surrogateescape')
+              status = st.decode()
+              if path == SELF:
+                  problems.append((path, 'this security check was changed or deleted (ask Soham)'))
+                  continue
+              if status == 'D':
+                  continue
+              data = blob(HEAD, path)
+              for why in detect(path, data):
+                  problems.append((path, why))
+              if path.rsplit('/', 1)[-1] == '.gitignore':
+                  before = {l.strip() for l in blob(MB, path).split(b'\n') if ENV_RULE.match(l)}
+                  after = {l.strip() for l in data.split(b'\n') if ENV_RULE.match(l)}
+                  gone = before - after
+                  if gone:
+                      problems.append((path, 'removes .env ignore lines: ' + ', '.join(sorted(g.decode('utf-8', 'replace') for g in gone))))
+
+          summary = os.environ.get('GITHUB_STEP_SUMMARY')
+          lines = [f'Scanned {len(items)} changed file(s).']
+          if problems:
+              lines.append('')
+              lines.append('**Worm code found. Do not merge.** Clean the laptop this came from before pushing again.')
+              lines.append('')
+              for path, why in problems:
+                  print(f'::error file={esc(path, True)},title=worm-scan::{esc(why)}')
+                  lines.append(f'- `{path}`: {why}')
+          else:
+              lines.append('No worm code found.')
+          if summary:
+              with open(summary, 'a') as f:
+                  f.write('\n'.join(lines) + '\n')
+          print('\n'.join(lines))
+          sys.exit(1 if problems else 0)
+          PY
