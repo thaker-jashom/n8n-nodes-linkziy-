@@ -28,7 +28,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "node init && tsc && node scripts/copy-icons.js",
+    "build": "tsc && node scripts/copy-icons.js",
     "test": "npm run build && node --test test/nodes.test.js",
     "lint": "n8n-node lint",
     "lint:fix": "n8n-node lint --fix"
